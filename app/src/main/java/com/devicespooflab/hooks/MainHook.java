@@ -223,10 +223,20 @@ public class MainHook implements IXposedHookLoadPackage {
                 android.content.Context.class,
                 new XC_MethodHook() {
                     @Override
+                    protected void beforeHookedMethod(MethodHookParam param) {
+                        try {
+                            Context context = (Context) param.args[0];
+                            ConfigManager.loadProfileIfMissing(context);
+                        } catch (Throwable throwable) {
+                            XposedBridge.log(TAG + ": Failed to load profile before Application.attach for "
+                                + lpparam.packageName + ": " + throwable.getMessage());
+                        }
+                    }
+
+                    @Override
                     protected void afterHookedMethod(MethodHookParam param) {
                         try {
                             Context context = (Context) param.args[0];
-                            ConfigManager.forceReload(context);
                             registerConfigChangeReceiver(context, lpparam);
                             if (!ConfigManager.hasAssignedProfile()) {
                                 XposedBridge.log(TAG + ": No profile assigned after Application.attach for " + lpparam.packageName);
@@ -234,7 +244,7 @@ public class MainHook implements IXposedHookLoadPackage {
                             }
                             initializeHooks(lpparam);
                             BuildHooks.reapply(context.getClassLoader(), lpparam.packageName);
-                            XposedBridge.log(TAG + ": Profile loaded after Application.attach for " + lpparam.packageName);
+                            XposedBridge.log(TAG + ": Profile ready after Application.attach for " + lpparam.packageName);
                         } catch (Throwable throwable) {
                             XposedBridge.log(TAG + ": Failed to initialize hooks after attach for " + lpparam.packageName + ": " + throwable.getMessage());
                         }

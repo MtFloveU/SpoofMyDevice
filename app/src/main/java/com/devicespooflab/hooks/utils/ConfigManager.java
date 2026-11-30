@@ -103,6 +103,12 @@ public class ConfigManager {
         reload(true, context);
     }
 
+    public static synchronized void loadProfileIfMissing(Context context) {
+        if (assignedProfileProperties == null) {
+            reload(true, context);
+        }
+    }
+
     public static synchronized boolean isUsingEmbeddedDefaults() {
         ensureFreshConfig();
         return usingEmbeddedDefaults;
