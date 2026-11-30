@@ -50,7 +50,7 @@ public class MainHook implements IXposedHookLoadPackage {
     private static final String MODULE_PACKAGE = "com.spoofmydevice";
     private static final int REAL_SDK_INT = Build.VERSION.SDK_INT;
     private static final Set<String> INITIALIZED_HOOK_PROCESSES = ConcurrentHashMap.newKeySet();
-    private static final Set<String> COUNTRY_ISO_HOOK_PROCESSES = ConcurrentHashMap.newKeySet();
+    private static final Set<String> STARTUP_HOOK_PROCESSES = ConcurrentHashMap.newKeySet();
     private static final Set<String> CONFIG_RECEIVER_PROCESSES = ConcurrentHashMap.newKeySet();
 
     @Override
@@ -68,9 +68,10 @@ public class MainHook implements IXposedHookLoadPackage {
         }
 
         String processName = lpparam.processName == null ? lpparam.packageName : lpparam.processName;
-        if (COUNTRY_ISO_HOOK_PROCESSES.add(processName)) {
-            CountryIsoHooks.hook(lpparam.classLoader);
+        if (!STARTUP_HOOK_PROCESSES.add(processName)) {
+            return;
         }
+        CountryIsoHooks.hook(lpparam.classLoader);
         hookApplicationAttachForInitialization(lpparam);
 
         try {
@@ -223,18 +224,29 @@ public class MainHook implements IXposedHookLoadPackage {
                 android.content.Context.class,
                 new XC_MethodHook() {
                     @Override
-                    protected void afterHookedMethod(MethodHookParam param) {
+                    protected void beforeHookedMethod(MethodHookParam param) {
                         try {
                             Context context = (Context) param.args[0];
-                            ConfigManager.forceReload(context);
+                            ConfigManager.awaitProfileForStartup(context);
+                        } catch (Throwable throwable) {
+                            String message = "Startup blocked: profile unavailable for " + lpparam.packageName;
+                            param.setThrowable(new IllegalStateException(message, throwable));
+                            XposedBridge.log(TAG + ": " + message + " (" + throwable + ")");
+                            return;
+                        }
+                        initializeHooks(lpparam);
+                    }
+
+                    @Override
+                    protected void afterHookedMethod(MethodHookParam param) {
+                        if (param.hasThrowable()) {
+                            return;
+                        }
+                        try {
+                            Context context = (Context) param.args[0];
                             registerConfigChangeReceiver(context, lpparam);
-                            if (!ConfigManager.hasAssignedProfile()) {
-                                XposedBridge.log(TAG + ": No profile assigned after Application.attach for " + lpparam.packageName);
-                                return;
-                            }
-                            initializeHooks(lpparam);
                             BuildHooks.reapply(context.getClassLoader(), lpparam.packageName);
-                            XposedBridge.log(TAG + ": Profile loaded after Application.attach for " + lpparam.packageName);
+                            XposedBridge.log(TAG + ": Profile ready after Application.attach for " + lpparam.packageName);
                         } catch (Throwable throwable) {
                             XposedBridge.log(TAG + ": Failed to initialize hooks after attach for " + lpparam.packageName + ": " + throwable.getMessage());
                         }

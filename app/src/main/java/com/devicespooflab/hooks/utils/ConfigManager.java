@@ -21,6 +21,8 @@ import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -83,6 +85,7 @@ public class ConfigManager {
     public static final String FIELD_APP_SET_ID = "app_set_id";
 
     private static final long RETRY_INTERVAL_MS = 1500L;
+    private static final long STARTUP_RETRY_INTERVAL_MS = 100L;
 
     private static Map<String, String> allProperties = null;
     private static boolean usingEmbeddedDefaults = true;
@@ -101,6 +104,42 @@ public class ConfigManager {
 
     public static synchronized void forceReload(Context context) {
         reload(true, context);
+    }
+
+    public static void awaitProfileForStartup(Context context)
+            throws InterruptedException, ExecutionException {
+        if (assignedProfileProperties != null) {
+            return;
+        }
+        FutureTask<Void> load = new FutureTask<>(() -> {
+            while (assignedProfileProperties == null) {
+                if (Thread.currentThread().isInterrupted()) {
+                    throw new InterruptedException();
+                }
+                loadProfileIfMissing(context);
+                if (assignedProfileProperties == null) {
+                    Thread.sleep(STARTUP_RETRY_INTERVAL_MS);
+                }
+            }
+            return null;
+        });
+        Thread worker = new Thread(load, "spoofmydevice-startup-config");
+        worker.setDaemon(true);
+        worker.start();
+        try {
+            load.get();
+        } catch (InterruptedException exception) {
+            Thread.currentThread().interrupt();
+            throw exception;
+        } finally {
+            load.cancel(true);
+        }
+    }
+
+    private static synchronized void loadProfileIfMissing(Context context) {
+        if (assignedProfileProperties == null && !Thread.currentThread().isInterrupted()) {
+            reload(true, context);
+        }
     }
 
     public static synchronized boolean isUsingEmbeddedDefaults() {
@@ -266,6 +305,9 @@ public class ConfigManager {
             }
             InputStream stream = new java.io.ByteArrayInputStream(content.getBytes(StandardCharsets.UTF_8));
             return parseConfigStream(stream);
+        } catch (InterruptedException exception) {
+            Thread.currentThread().interrupt();
+            return new HashMap<>();
         } catch (Throwable exception) {
             return new HashMap<>();
         } finally {
@@ -504,14 +546,14 @@ public class ConfigManager {
         // Country hooks can run while the profile is loading. Read the published config without IPC.
         Map<String, String> properties = assignedProfileProperties;
         if (properties == null) {
-            return "";
+            return null;
         }
         String toggle = properties.get(getTogglePropertyKey(getToggleFieldForSystemProperty(key)));
         if (toggle != null && !toggle.isEmpty() && !toggle.equals("1") && !toggle.equalsIgnoreCase("true")) {
-            return "";
+            return null;
         }
         String value = properties.get(key);
-        return value == null ? "" : value;
+        return value == null || value.trim().isEmpty() ? null : value;
     }
 
     public static Map<String, String> getEffectiveSystemProperties() {

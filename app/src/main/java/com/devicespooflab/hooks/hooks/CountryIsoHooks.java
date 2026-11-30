@@ -22,7 +22,7 @@ public final class CountryIsoHooks {
             protected void beforeHookedMethod(MethodHookParam param) {
                 String key = (String) param.args[0];
                 if (isCountryProperty(key)) {
-                    param.setResult(ConfigManager.getCountryIso(key));
+                    applyCountry(param, key);
                 }
             }
         });
@@ -36,9 +36,18 @@ public final class CountryIsoHooks {
         return new XC_MethodHook() {
             @Override
             protected void beforeHookedMethod(MethodHookParam param) {
-                param.setResult(ConfigManager.getCountryIso(key));
+                applyCountry(param, key);
             }
         };
+    }
+
+    private static void applyCountry(XC_MethodHook.MethodHookParam param, String key) {
+        String country = ConfigManager.getCountryIso(key);
+        if (country == null) {
+            param.setThrowable(new IllegalStateException("No configured country ISO for " + key));
+        } else {
+            param.setResult(country);
+        }
     }
 
     private static void hookMethods(ClassLoader classLoader, String className, String method, XC_MethodHook callback) {
